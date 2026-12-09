@@ -22,6 +22,8 @@ final class KeyboardViewController: UIInputViewController {
     private var heightConstraint: NSLayoutConstraint?
     /// The dictation bar's top edge, `barTopInset` below the keyboard's.
     private var barTopConstraint: NSLayoutConstraint?
+    /// The full keyboard's own height, kept at the keyboard's (`FullKeyboardView.pinToBottom`).
+    private var fullKeyboardHeightConstraint: NSLayoutConstraint?
     /// A thin material under the surface, mounted only when iOS kept an earlier Hex keyboard on
     /// screen in this field (`KeyboardsOnScreen`): then Apple's keys may be under this one, and
     /// through the material they have no shapes. Otherwise Hex allocates no blur view and sits
@@ -313,7 +315,7 @@ final class KeyboardViewController: UIInputViewController {
     override func viewWillLayoutSubviews() {
         super.viewWillLayoutSubviews()
         if let fullKeyboard {
-            applyHeight(fullKeyboard.preferredHeight)
+            applyHeight(fullKeyboard.preferredHeight(forWidth: view.bounds.width))
         } else {
             applyBarInset()
         }
@@ -354,12 +356,15 @@ final class KeyboardViewController: UIInputViewController {
             constraint.priority = UILayoutPriority(999)
             constraint.isActive = true
             heightConstraint = constraint
+            fullKeyboardHeightConstraint?.constant = height
             preferredContentSize.height = height
             return
         }
-        guard heightConstraint.constant != height else { return }
+        guard heightConstraint.constant != height || fullKeyboardHeightConstraint.map({ $0.constant != height }) == true
+        else { return }
         UIView.performWithoutAnimation {
             heightConstraint.constant = height
+            fullKeyboardHeightConstraint?.constant = height
             preferredContentSize.height = height
         }
     }
@@ -640,6 +645,7 @@ final class KeyboardViewController: UIInputViewController {
         surface = nil
         fullKeyboard = nil
         barTopConstraint = nil
+        fullKeyboardHeightConstraint = nil
         didWarmLexicon = false
         backdrop?.removeFromSuperview()
         backdrop = nil
@@ -866,6 +872,7 @@ final class KeyboardViewController: UIInputViewController {
         surface?.removeFromSuperview()
         fullKeyboard = nil
         barTopConstraint = nil
+        fullKeyboardHeightConstraint = nil
         didWarmLexicon = false
 
         let mounted: UIView
@@ -891,7 +898,6 @@ final class KeyboardViewController: UIInputViewController {
             keyboard.onReturnKey = { [weak self] in self?.returnKeyWillInsert() }
             fullKeyboard = keyboard
             mounted = keyboard
-            applyHeight(keyboard.preferredHeight)
         } else {
             let hosting = UIHostingController(
                 rootView: KeyboardSurfaceView(model: viewModel, defersDotScopeUntilActive: true)
@@ -910,14 +916,20 @@ final class KeyboardViewController: UIInputViewController {
         } else {
             view.addSubview(mounted)
         }
-        let top = mounted.topAnchor.constraint(equalTo: view.topAnchor, constant: topInset)
-        NSLayoutConstraint.activate([
-            mounted.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            mounted.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            top,
-            mounted.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-        ])
-        if !wantsFull { barTopConstraint = top }
+        if let fullKeyboard {
+            // Once in the view, so the height reads the view's traits (turned or upright).
+            fullKeyboardHeightConstraint = fullKeyboard.pinToBottom(of: view)
+            applyHeight(fullKeyboard.preferredHeight(forWidth: view.bounds.width))
+        } else {
+            let top = mounted.topAnchor.constraint(equalTo: view.topAnchor, constant: topInset)
+            NSLayoutConstraint.activate([
+                mounted.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+                mounted.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+                top,
+                mounted.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            ])
+            barTopConstraint = top
+        }
         surface = mounted
         attachTypingLog()
         schedulePoll(force: false)

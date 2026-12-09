@@ -1225,7 +1225,10 @@ the first words were chosen without them, so on every switch to Hex "the" became
 changes before then just show. One frame of the switch is iOS's: on iOS 26 (26.5 simulator,
 iPhone and iPad mini) it sizes every third-party keyboard's view taller for about 25 ms as it
 switches in (448 pt for a 353 pt keyboard on an iPad mini), with the same frame in a keyboard
-that is a plain grey view; iOS 27.2 doesn't.
+that is a plain grey view; iOS 27.2 doesn't. The full keyboard keeps its own height at the
+bottom of that taller view (`FullKeyboardView.pinToBottom`), so its keys stay where they
+settle; pinned to the view's top too, they rose into the extra height and dropped back on
+every switch (one frame, about 17 ms, on an iPhone 15, iOS 26.6).
 
 ## Background (full keyboard and dictation bar)
 

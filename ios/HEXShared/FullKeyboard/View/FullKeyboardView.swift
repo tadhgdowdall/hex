@@ -422,6 +422,25 @@ final class FullKeyboardView: UIView {
     /// Asks the host to apply `preferredHeight` now (the keyboard extension resizes itself).
     var onPreferredHeightChange: (() -> Void)?
 
+    /// Pins the keyboard to `container`'s sides and bottom at `preferredHeight`, filling it only
+    /// when iOS gives less (the rows then fit, `KeyboardMetrics.fitted`). As it switches in,
+    /// iOS 26 sizes a third-party keyboard's view taller for a moment (docs/keyboard.md):
+    /// pinned to the top as well, the keys rose into that extra height and dropped back.
+    /// Returns the height constraint, for the host to keep at `preferredHeight`.
+    func pinToBottom(of container: UIView) -> NSLayoutConstraint {
+        translatesAutoresizingMaskIntoConstraints = false
+        let height = heightAnchor.constraint(equalToConstant: preferredHeight)
+        height.priority = .defaultHigh
+        NSLayoutConstraint.activate([
+            leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            topAnchor.constraint(greaterThanOrEqualTo: container.topAnchor),
+            bottomAnchor.constraint(equalTo: container.bottomAnchor),
+            height,
+        ])
+        return height
+    }
+
     /// How much of the lift the view actually has yet, so nothing jumps before the host grows it.
     var appliedLift: CGFloat {
         max(0, min(lift, bounds.height - keysHeight))
@@ -431,13 +450,9 @@ final class FullKeyboardView: UIView {
     /// screen's sides, from its window. The Duo's unfolded screen has regular size classes either
     /// way up, so the size classes alone can't tell its postures apart.
     private func syncPosture() {
-        guard let screen = window?.windowScene?.screen ?? window?.screen else { return }
-        let size = screen.bounds.size
-        let posture = KeyboardPosture.current(screenSize: size, isFoldable: Self.isFoldable)
-        let inset = posture == .phone ? 0 : max(0, (size.width - bounds.width) / 2)
-        let phoneSize = KeyboardPhoneSize.current(screenSize: size)
-        let pad = Self.isPad ? KeyboardPadPlacement.current(screenSize: size, keyboardWidth: bounds.width) : nil
-        let padOrientation = pad.map { KeyboardPadPlacement.orientation(screenSize: size, placement: $0, keyboardWidth: bounds.width) }
+        guard let place = placement(width: bounds.width) else { return }
+        let (posture, phoneSize, pad, padOrientation) = (place.posture, place.phoneSize, place.pad, place.padOrientation)
+        let inset = posture == .phone ? 0 : max(0, (place.screenSize.width - bounds.width) / 2)
         let postureChanges = posture != engine.posture
         let heightChanges = postureChanges || phoneSize != engine.phoneSize
             || pad != engine.pad || padOrientation != self.padOrientation
@@ -449,6 +464,37 @@ final class FullKeyboardView: UIView {
         syncGlobe()
         if postureChanges { refreshStrip() }
         if heightChanges { onPreferredHeightChange?() }
+    }
+
+    /// The screen, posture and iPad placement for a keyboard `width` wide in this window.
+    private func placement(width: CGFloat) -> (
+        screenSize: CGSize, posture: KeyboardPosture, phoneSize: KeyboardPhoneSize,
+        pad: KeyboardPadPlacement?, padOrientation: KeyboardOrientation?
+    )? {
+        guard let screen = window?.windowScene?.screen ?? window?.screen else { return nil }
+        let size = screen.bounds.size
+        let pad = Self.isPad ? KeyboardPadPlacement.current(screenSize: size, keyboardWidth: width) : nil
+        return (
+            size,
+            KeyboardPosture.current(screenSize: size, isFoldable: Self.isFoldable),
+            KeyboardPhoneSize.current(screenSize: size),
+            pad,
+            pad.map { KeyboardPadPlacement.orientation(screenSize: size, placement: $0, keyboardWidth: width) }
+        )
+    }
+
+    /// `preferredHeight` for a keyboard `width` wide in this window, read without changing
+    /// anything. The host pins the keyboard at it in its own layout pass, before the keyboard's
+    /// `syncPosture`, so a keyboard first sized for another screen (a Max, an iPad docked or
+    /// floating, the Duo) or the other way up isn't squeezed for that pass.
+    func preferredHeight(forWidth width: CGFloat) -> CGFloat {
+        guard width > 0, let place = placement(width: width) else { return preferredHeight }
+        let orientation = orientationOverride ?? place.padOrientation ?? Self.orientation(for: traitCollection)
+        let keys = KeyboardLayout.height(
+            for: orientation, posture: place.posture, phoneSize: place.phoneSize, pad: place.pad,
+            numberRow: engine.showsNumberRow && place.pad == nil
+        )
+        return keys + lift
     }
 
     /// The posture as the keyboard's window shows it now; nil on the Duo before it has one.

@@ -36,6 +36,46 @@ final class KeyboardRuntimeFixesTests: XCTestCase {
         XCTAssertEqual(engine.layout.width, 812)
     }
 
+    // MARK: - Keyboard Switch: iOS's Taller Frame
+
+    /// As it switches in, iOS 26 sizes a third-party keyboard's view taller for a moment (one
+    /// frame on an iPhone 15, iOS 26.6): pinned to its top, Hex's keys rose into the extra height
+    /// and dropped back on every switch. They stay at the bottom, where they settle.
+    func testFullKeyboardStaysAtTheBottomWhileIOSSizesItsViewTaller() throws {
+        let container = UIView(frame: CGRect(x: 0, y: 0, width: 402, height: 0))
+        let keyboard = FullKeyboardView(model: KeyboardViewModel(), target: FixtureTextTarget(text: ""))
+        container.addSubview(keyboard)
+        _ = keyboard.pinToBottom(of: container)
+        let asked = keyboard.preferredHeight
+        XCTAssertEqual(keyboard.preferredHeight(forWidth: 402), asked, "without a window, the height it already has")
+
+        func layOut(height: CGFloat) throws -> (frame: CGRect, space: CGRect) {
+            container.frame.size.height = height
+            container.layoutIfNeeded()
+            keyboard.layoutIfNeeded()
+            let space = try XCTUnwrap(keyboard.engine.layout.key(.space)).frame
+            return (keyboard.frame, keyboard.plane.convert(space, to: container))
+        }
+        /// iOS grows the view upwards from the screen's bottom, so a key stays put on screen
+        /// when its distance from the view's bottom does.
+        func fromBottom(_ frame: CGRect) -> CGFloat { container.bounds.maxY - frame.maxY }
+
+        let settled = try layOut(height: asked)
+        XCTAssertEqual(settled.frame.minY, 0, accuracy: 0.5)
+        XCTAssertEqual(settled.frame.height, asked, accuracy: 0.5)
+        let settledSpace = fromBottom(settled.space)
+
+        let switching = try layOut(height: asked + 120)
+        XCTAssertEqual(switching.frame.height, asked, accuracy: 0.5, "the keyboard keeps the height it asked for")
+        XCTAssertEqual(switching.frame.maxY, container.bounds.maxY, accuracy: 0.5, "at the bottom of the taller view")
+        XCTAssertEqual(fromBottom(switching.space), settledSpace, accuracy: 0.5, "row 4 stays where it settles, above iOS's globe row")
+
+        let short = try layOut(height: asked - 20)
+        XCTAssertEqual(short.frame.minY, 0, accuracy: 0.5, "a shorter view: the keyboard fills it")
+        XCTAssertEqual(short.frame.height, asked - 20, accuracy: 0.5)
+        XCTAssertLessThanOrEqual(short.space.maxY, container.bounds.maxY + 0.5, "and row 4 fits in it")
+    }
+
     // MARK: - Labs › Smart context autocorrect: the typing model in the keyboard's memory
 
     func testTypingModelBudgetCountsAFirstLoadByHowItsWeightsAreStored() {
